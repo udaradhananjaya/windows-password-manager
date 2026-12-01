@@ -28,7 +28,7 @@ Use valid HTTPS and trusted websites and networks. Other processes running under
 
 Hello Autofill uses information accessed through Chrome only to provide its website autofill functionality. The extension does not sell user data or use it for advertising, credit decisions, or lending. User data is shared with the website selected by the user as needed to fill and submit the login form. Hello Autofill’s use of information received from Chrome APIs is intended to comply with the Chrome Web Store User Data Policy, including its Limited Use requirements.
 
-We may update this policy to reflect changes to the product. The current policy will be available at [replace with public policy URL].
+We may update this policy to reflect changes to the product. The current policy will be available at https://github.com/udaradhananjaya/windows-password-manager/blob/main/store-submission/Privacy%20Policy.md.
 
 ## Contact
 
