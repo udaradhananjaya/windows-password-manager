@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -14,6 +15,10 @@ namespace HelloAutofill;
 
 public partial class MainWindow : Window
 {
+    private const int ChromeHotkeyId = 20000;
+    private string chromeShortcut = "";
+    private bool chromeRegistered;
+    private readonly string shortcutPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "chrome-shortcut.txt");
     private readonly string configPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "entries.json");
     private readonly string aboutShownPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "about-shown");
     private readonly string developmentPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "development-options.json");
@@ -69,7 +74,7 @@ public partial class MainWindow : Window
         updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync();
         updateTimer.Start();
         _ = CheckForUpdatesAsync();
-        try { if (File.Exists(configPath)) entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(configPath)) ?? new(); if (File.Exists(developmentPath)) developmentOptions = JsonSerializer.Deserialize<List<DevelopmentOption>>(File.ReadAllText(developmentPath)) ?? DevelopmentOption.Defaults(); Refresh(); RegisterEntries(); }
+        try { if (File.Exists(shortcutPath)) chromeShortcut = File.ReadAllText(shortcutPath).Trim().ToUpperInvariant(); if (File.Exists(configPath)) entries = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(configPath)) ?? new(); if (File.Exists(developmentPath)) developmentOptions = JsonSerializer.Deserialize<List<DevelopmentOption>>(File.ReadAllText(developmentPath)) ?? DevelopmentOption.Defaults(); Refresh(); RegisterEntries(); }
         catch (Exception ex) { Status.Text = "Could not load entries: " + ex.Message; }
     }
     protected override void OnClosing(CancelEventArgs e)
@@ -95,7 +100,7 @@ public partial class MainWindow : Window
     {
         if (++titleClicks < 7) return;
         titleClicks = 0;
-        var dialog = new DevelopmentWindow(developmentOptions, entries.Select(x => x.Key)) { Owner = this };
+        var dialog = new DevelopmentWindow(developmentOptions, entries.Select(x => x.Key).Append(chromeShortcut)) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         try
         {
@@ -122,7 +127,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (UpdateChecker.IsCheckFailure(ex)) { }
     }
-    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow { Owner = this }; options.ShowDialog(); }
+    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow(chromeShortcut, SaveChromeShortcut) { Owner = this }; options.ShowDialog(); }
     private void OnClosed(object? sender, EventArgs e) { updateTimer.Stop(); Unregister(); if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Icon?.Dispose(); trayIcon.ContextMenuStrip?.Dispose(); trayIcon.Dispose(); } }
     private void OnStateChanged(object? sender, EventArgs e) { if (WindowState == WindowState.Minimized) HideToTray(); }
     private void RestoreWindow() { startInTray = false; ShowInTaskbar = true; Show(); WindowState = WindowState.Normal; Activate(); ShowAboutOnFirstLaunch(); }
@@ -132,12 +137,12 @@ public partial class MainWindow : Window
     {
         if (WindowPicker.SelectedItem is WindowChoice choice) { Executable.Text = choice.Executable; WindowTitle.Text = choice.Title; }
     }
-    private void Unregister() { foreach (int id in registered.Keys) Native.UnregisterHotKey(handle, id); foreach (int id in developmentHotkeys.Keys) Native.UnregisterHotKey(handle, id); registered.Clear(); developmentHotkeys.Clear(); }
+    private void Unregister() { if (chromeRegistered) { Native.UnregisterHotKey(handle, ChromeHotkeyId); chromeRegistered = false; } foreach (int id in registered.Keys) Native.UnregisterHotKey(handle, id); foreach (int id in developmentHotkeys.Keys) Native.UnregisterHotKey(handle, id); registered.Clear(); developmentHotkeys.Clear(); }
     private static bool IsShortcutKey(char key) => key is >= 'A' and <= 'Z' or >= '0' and <= '9';
     private void RegisterEntries()
     {
         Unregister(); var failed = new List<string>(); int id = 1;
-        foreach (var entry in entries) { if (entry.Key.Length != 1 || !IsShortcutKey(entry.Key[0]) || !Native.RegisterHotKey(handle, id, 0x0001 | 0x0002 | 0x0004 | 0x4000, entry.Key[0])) failed.Add(entry.Name); else registered[id] = entry; id++; }
+        foreach (var entry in entries.Where(x => !x.IsWebsite)) { if (entry.Key.Length != 1 || !IsShortcutKey(entry.Key[0]) || !Native.RegisterHotKey(handle, id, 0x0001 | 0x0002 | 0x0004 | 0x4000, entry.Key[0])) failed.Add(entry.Name); else registered[id] = entry; id++; }
         id = 10000;
         foreach (var option in developmentOptions.Where(x => x.Enabled))
         {
@@ -145,29 +150,99 @@ public partial class MainWindow : Window
             else developmentHotkeys[id] = option;
             id++;
         }
+        if (chromeShortcut.Length > 0)
+        {
+            if (chromeShortcut.Length != 1 || !IsShortcutKey(chromeShortcut[0]) || !Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, chromeShortcut[0])) failed.Add("Chrome autofill");
+            else chromeRegistered = true;
+        }
         Status.Text = failed.Count == 0 ? "Ready. Select New to add a login." : "Shortcut unavailable: " + string.Join(", ", failed);
+    }
+    private string? SaveChromeShortcut(string key)
+    {
+        if (key.Length > 1 || (key.Length == 1 && !IsShortcutKey(key[0]))) return "Use one letter A?Z or digit 0?9, or leave blank.";
+        if (key == chromeShortcut && (key.Length == 0 || chromeRegistered)) return null;
+        if (key.Length != 0 && (entries.Any(x => !x.IsWebsite && x.Key == key) || developmentOptions.Any(x => x.Enabled && x.Key == key))) return "That shortcut is already assigned in Hello Autofill.";
+        string previous = chromeShortcut;
+        if (chromeRegistered) { Native.UnregisterHotKey(handle, ChromeHotkeyId); chromeRegistered = false; }
+        if (key.Length != 0 && !Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, key[0]))
+        {
+            if (previous.Length == 1) chromeRegistered = Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, previous[0]);
+            return "Shortcut unavailable. Choose another key.";
+        }
+        chromeRegistered = key.Length != 0;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
+            File.WriteAllText(shortcutPath + ".tmp", key);
+            File.Move(shortcutPath + ".tmp", shortcutPath, true);
+            chromeShortcut = key;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            if (chromeRegistered) Native.UnregisterHotKey(handle, ChromeHotkeyId);
+            chromeRegistered = previous.Length == 1 && Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, previous[0]);
+            return "Could not save shortcut: " + ex.Message;
+        }
+    }
+    private async Task ActivateChromeAsync()
+    {
+        try
+        {
+            if (!Native.IsChromeForeground()) throw new InvalidOperationException("Focus a Chrome window before using the shortcut.");
+            using var pipe = new NamedPipeClientStream(".", "HelloAutofill.ChromeShortcut", PipeDirection.Out, PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(500);
+            if (!Native.IsChromeForeground()) throw new InvalidOperationException("Chrome is no longer the active window.");
+            await pipe.WriteAsync(new byte[] { 1 });
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
+        {
+            Status.Text = "Chrome shortcut: " + ex.Message;
+            trayIcon?.ShowBalloonTip(4000, "Hello Autofill", "Chrome shortcut unavailable. Check that Chrome and the updated extension are running.", System.Windows.Forms.ToolTipIcon.Warning);
+        }
     }
     private void Refresh() { EntriesList.ItemsSource = null; EntriesList.ItemsSource = entries; }
     private void Persist() { Directory.CreateDirectory(Path.GetDirectoryName(configPath)!); string tmp = configPath + ".tmp"; File.WriteAllText(tmp, JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true })); File.Move(tmp, configPath, true); }
     private void SelectEntry(object sender, SelectionChangedEventArgs e)
     {
         if (EntriesList.SelectedItem is not Entry entry) return;
-        editing = entry.Id; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; Shortcut.Text = entry.Key;
+        editing = entry.Id; LoginType.SelectedIndex = entry.IsWebsite ? 1 : 0; WebsiteOrigin.Text = entry.Origin ?? ""; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; Shortcut.Text = entry.Key;
         Username.Clear(); Password.Clear(); Status.Text = "Enter the username and password to update this entry.";
     }
-    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); Shortcut.Clear(); Username.Clear(); Password.Clear(); }
+    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; LoginType.SelectedIndex = 0; WebsiteOrigin.Clear(); EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); Shortcut.Clear(); Username.Clear(); Password.Clear(); }
+    private void LoginType_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (WindowsFields == null || WebsiteFields == null) return;
+        bool website = LoginType.SelectedIndex == 1;
+        WindowsFields.Visibility = website ? Visibility.Collapsed : Visibility.Visible;
+        WebsiteFields.Visibility = website ? Visibility.Visible : Visibility.Collapsed;
+    }
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         try
         {
             string name = EntryName.Text.Trim(), exe = Executable.Text.Trim(), title = WindowTitle.Text.Trim(), key = Shortcut.Text.Trim().ToUpperInvariant();
-            if (name.Length == 0 || exe.Length == 0 || title.Length == 0 || key.Length != 1 || !IsShortcutKey(key[0]) || Username.Text.Length == 0 || Password.Password.Length == 0) throw new InvalidOperationException("Complete every field and choose a shortcut letter A–Z or digit 0–9.");
-            if (new[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe" }.Contains(exe, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException("Browser entries are not supported yet; website addresses cannot be verified.");
-            if (exe.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Enter only an executable name ending in .exe.");
+            bool website = LoginType.SelectedIndex == 1;
+            if (name.Length == 0 || Username.Text.Length == 0 || Password.Password.Length == 0) throw new InvalidOperationException("Enter a name, username, and password.");
+            string? origin = null;
+            if (website)
+            {
+                if (!Uri.TryCreate(WebsiteOrigin.Text.Trim(), UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https") || !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0) throw new InvalidOperationException("Enter an HTTP or HTTPS origin only, for example http://192.168.1.10:8080.");
+                origin = uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+                if (entries.Any(x => x.Id != editing && x.IsWebsite && string.Equals(x.Origin, origin, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("A login already exists for this website origin.");
+                exe = title = key = "";
+            }
+            else
+            {
+                if (exe.Length == 0 || title.Length == 0 || key.Length != 1 || !IsShortcutKey(key[0])) throw new InvalidOperationException("Complete the window fields and choose a shortcut letter or digit.");
+                if (new[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe" }.Contains(exe, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException("Choose Website for browser logins.");
+                if (exe.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Enter only an executable name ending in .exe.");
+                if (key == chromeShortcut) throw new InvalidOperationException("That shortcut is assigned to Chrome autofill.");
+                if (entries.Any(x => x.Id != editing && !x.IsWebsite && x.Key == key)) throw new InvalidOperationException("That shortcut is already assigned.");
+                if (developmentOptions.Any(x => x.Enabled && string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("That shortcut is assigned to a development option.");
+            }
             if (Username.Text.Any(char.IsControl) || Password.Password.Any(char.IsControl)) throw new InvalidOperationException("Control characters in credentials are not supported.");
-            if (entries.Any(x => x.Id != editing && x.Key == key)) throw new InvalidOperationException("That shortcut is already assigned.");
-            if (developmentOptions.Any(x => x.Enabled && string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("That shortcut is assigned to a development option.");
-            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key);
+            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key, website ? "website" : "windows", origin);
             CredentialStore.Save(entry.Target, new Login(Username.Text, Password.Password));
             int index = entries.FindIndex(x => x.Id == entry.Id); if (index < 0) entries.Add(entry); else entries[index] = entry;
             Persist(); Password.Clear(); Refresh(); RegisterEntries();
@@ -183,6 +258,7 @@ public partial class MainWindow : Window
     }
     private IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == 0x0312 && chromeRegistered && wParam.ToInt32() == ChromeHotkeyId) { handled = true; _ = ActivateChromeAsync(); return IntPtr.Zero; }
         if (msg == 0x0312 && developmentHotkeys.TryGetValue(wParam.ToInt32(), out var option))
         {
             handled = true;
@@ -225,10 +301,11 @@ public partial class MainWindow : Window
         finally { busy = false; }
     }
 }
-record Entry(Guid Id, string Name, string Executable, string Title, string Key)
+record Entry(Guid Id, string Name, string Executable, string Title, string Key, string? Kind = null, string? Origin = null)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Target => "HelloAutofill/Entry/" + Id.ToString("N");
-    [System.Text.Json.Serialization.JsonIgnore] public string Display => $"{Name} — Ctrl+Alt+Shift+{Key}";
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsWebsite => Kind == "website";
+    [System.Text.Json.Serialization.JsonIgnore] public string Display => IsWebsite ? $"{Name} ? Website" : $"{Name} ? Ctrl+Alt+Shift+{Key}";
 }
 record WindowChoice(string Executable, string Title)
 {
@@ -292,6 +369,11 @@ static class Native
             return true;
         }, IntPtr.Zero);
         return windows.OrderBy(w => w.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+    public static bool IsChromeForeground()
+    {
+        try { var window = GetForegroundWindow(); if (window == IntPtr.Zero) return false; GetWindowThreadProcessId(window, out uint pid); using var process = Process.GetProcessById((int)pid); return string.Equals(process.ProcessName, "chrome", StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
     }
     public static bool Matches(IntPtr window, Entry entry)
     {

@@ -31,10 +31,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash release/HelloAutofill.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           [IO.File]::WriteAllText("$pwd/release/SHA256SUMS.txt", "$hash  HelloAutofill.exe`n")
+      - name: Package Chrome integration
+        shell: pwsh
+        run: |
+          dotnet publish native-host/NativeHost.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o browser-package/native-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item chrome-extension browser-package/chrome-extension -Recurse
+          Copy-Item install-chrome-host.ps1 browser-package/
+          Compress-Archive -Path browser-package/* -DestinationPath release/HelloAutofill-Chrome.zip
+          $hash = (Get-FileHash release/HelloAutofill-Chrome.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::AppendAllText("$pwd/release/SHA256SUMS.txt", "$hash  HelloAutofill-Chrome.zip`n")
       - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME release/HelloAutofill.exe release/SHA256SUMS.txt --draft --verify-tag --title "Hello Autofill $env:GITHUB_REF_NAME" --generate-notes
+          gh release create $env:GITHUB_REF_NAME release/HelloAutofill.exe release/SHA256SUMS.txt release/HelloAutofill-Chrome.zip --draft --verify-tag --title "Hello Autofill $env:GITHUB_REF_NAME" --generate-notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

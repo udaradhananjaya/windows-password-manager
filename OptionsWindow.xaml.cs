@@ -10,10 +10,13 @@ public partial class OptionsWindow : Window
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "HelloAutofill";
     private bool initialized;
+    private readonly Func<string, string?> saveShortcut;
 
-    public OptionsWindow()
+    public OptionsWindow(string chromeShortcut, Func<string, string?> saveShortcut)
     {
+        this.saveShortcut = saveShortcut;
         InitializeComponent();
+        ChromeShortcut.Text = chromeShortcut;
         SourceInitialized += (_, _) => { int dark = 1; Native.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int)); };
         try { using var key = Registry.CurrentUser.OpenSubKey(RunKey); StartWithWindows.IsChecked = key?.GetValue(ValueName) is string; }
         catch (Exception ex) { StartWithWindows.IsEnabled = false; Status.Text = "Could not read startup setting: " + ex.Message; }
@@ -45,6 +48,11 @@ public partial class OptionsWindow : Window
             StartWithWindows.IsChecked = StartWithWindows.IsChecked != true;
             initialized = true;
         }
+    }
+    private void SaveShortcut_Click(object sender, RoutedEventArgs e)
+    {
+        string? error = saveShortcut(ChromeShortcut.Text.Trim().ToUpperInvariant());
+        Status.Text = error ?? "Chrome shortcut saved.";
     }
     private void Done_Click(object sender, RoutedEventArgs e) => Close();
 }
