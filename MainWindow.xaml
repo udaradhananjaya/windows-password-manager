@@ -1,4 +1,4 @@
-<Window x:Class="HelloAutofill.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hello Autofill by UD" Icon="res/win_hello.ico" Height="869" Width="486" MinWidth="300" MinHeight="350" WindowStartupLocation="Manual" Background="#111217" Foreground="#F2F2F4" FontFamily="Segoe UI">
+<Window x:Class="HelloAutofill.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hello Autofill by UD" Icon="res/win_hello 128x128.ico" Height="869" Width="486" MinWidth="300" MinHeight="350" WindowStartupLocation="Manual" Background="#111217" Foreground="#F2F2F4" FontFamily="Segoe UI">
  <Window.Resources>
   <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E9E9ED"/></Style>
   <Style TargetType="TextBox"><Setter Property="Background" Value="#25262E"/><Setter Property="Foreground" Value="White"/><Setter Property="CaretBrush" Value="White"/><Setter Property="BorderBrush" Value="#41424D"/><Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0,5,0,12"/></Style>
@@ -29,11 +29,11 @@
  <TextBlock Text="Executable name (for example javaw.exe)"/><TextBox x:Name="Executable"/>
  <TextBlock Text="Exact window title (case-sensitive)"/><TextBox x:Name="WindowTitle"/>
  <TextBlock Text="Shortcut: Ctrl + Alt + Shift + letter or number (A–Z, 0–9)"/><TextBox x:Name="Shortcut" MaxLength="1"/></StackPanel>
- <StackPanel x:Name="WebsiteFields" Visibility="Collapsed"><TextBlock Text="Website origin (scheme, host and port)"/><TextBox x:Name="WebsiteOrigin" ToolTip="For example http://192.168.1.10:8080"/><TextBlock TextWrapping="Wrap" Foreground="#A8A8B2" Margin="0,0,0,12" Text="In Chrome, open this site and select the Hello Autofill extension to fill. HTTP and untrusted certificates do not protect against an attacker on the network."/></StackPanel>
+ <StackPanel x:Name="WebsiteFields" Visibility="Collapsed"><TextBlock Text="Website origin (scheme, host and port)"/><TextBox x:Name="WebsiteOrigin" ToolTip="For example http://192.168.1.10:8080"/><CheckBox x:Name="WebsiteAutoSubmit" Content="Submit login after filling" IsChecked="True" Foreground="#F2F2F4" Margin="0,0,0,12"/><TextBlock TextWrapping="Wrap" Foreground="#A8A8B2" Margin="0,0,0,12" Text="In Chrome, open this site and select the Hello Autofill extension to fill. HTTP and untrusted certificates do not protect against an attacker on the network."/></StackPanel>
  <TextBlock Text="Username"/><TextBox x:Name="Username"/>
  <TextBlock Text="Password (required when saving)"/><PasswordBox x:Name="Password"/>
  <StackPanel Orientation="Horizontal"><Button Content="New" Click="New_Click"/><Button Content="Save login" Background="#D23C4E" Margin="8,0,0,0" Click="Save_Click"/><Button Content="Delete" Margin="8,0,0,0" Click="Delete_Click"/></StackPanel>
- <TextBlock Margin="0,16,0,0" Foreground="#A8A8B2" TextWrapping="Wrap" Text="Windows apps: focus the username field and press the shortcut. Websites: use the Chrome extension to fill and submit the login form."/>
+ <TextBlock Margin="0,16,0,0" Foreground="#A8A8B2" TextWrapping="Wrap" Text="Windows apps: focus the username field and press the shortcut. Websites: use the Chrome extension to fill credentials. Submission depends on the setting for each login."/>
  </StackPanel></ScrollViewer>
  <Border Grid.Row="3" BorderBrush="#393A43" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0"><TextBlock x:Name="Status" TextWrapping="Wrap" Foreground="#F18B98"/></Border>
  </Grid>

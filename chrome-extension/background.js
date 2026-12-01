@@ -37,12 +37,13 @@ async function activate(tab) {
       try {
         if (login.error) throw new Error(login.error);
         if (typeof login.username !== 'string' || typeof login.password !== 'string') throw new Error('Invalid response from the native host.');
+        if (typeof login.autoSubmit !== 'boolean') throw new Error('Update the Hello Autofill native host before using this version of the extension.');
         const [active] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
         if (!active || active.id !== tab.id || new URL(active.url).origin !== origin) throw new Error('The active tab changed; fill cancelled.');
-        const result = await chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [documentId]}, func: fill, args: [origin, login.username, login.password]});
+        const result = await chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [documentId]}, func: fill, args: [origin, login.username, login.password, login.autoSubmit]});
         const outcome = result[0]?.result;
         if (!outcome) throw new Error('The page or login form changed; fill cancelled.');
-        notify(outcome === 'submitted' ? 'Filled and submission requested.' : 'Filled, but could not submit this form. Press Enter to continue.');
+        notify(outcome === 'submitted' ? 'Filled and submission requested.' : outcome === 'filled-no-submit' ? 'Filled. Submit the form when ready.' : 'Filled, but could not submit this form. Press Enter to continue.');
       } catch (error) { notify(error.message || String(error)); }
       finally { port.disconnect(); }
     });
@@ -53,7 +54,7 @@ async function activate(tab) {
   } catch (error) { notify(error.message || String(error)); }
 }
 function notify(message) {
-  chrome.notifications.create({type: 'basic', iconUrl: 'icon.png', title: 'Hello Autofill', message});
+  chrome.notifications.create({type: 'basic', iconUrl: 'store-icon.png', title: 'Hello Autofill', message});
 }
 function inspect() {
   const visible = e => !e.disabled && !e.readOnly && e.getClientRects().length > 0;
@@ -64,7 +65,7 @@ function inspect() {
   const users = [...root.querySelectorAll('input')].filter(e => visible(e) && ['text', 'email'].includes(e.type));
   return users.length === 1;
 }
-function fill(origin, username, password) {
+function fill(origin, username, password, autoSubmit) {
   if (location.origin !== origin || window.top !== window) return false;
   const visible = e => !e.disabled && !e.readOnly && e.getClientRects().length > 0;
   const passwords = [...document.querySelectorAll('input[type="password"]')].filter(visible);
@@ -77,6 +78,7 @@ function fill(origin, username, password) {
   for (const [field, value] of [[users[0], username], [p, password]]) {
     setter.call(field, value); field.dispatchEvent(new Event('input', {bubbles: true})); field.dispatchEvent(new Event('change', {bubbles: true}));
   }
+  if (!autoSubmit) return 'filled-no-submit';
   const form = p.form;
   if (!form || users[0].form !== form || !form.isConnected || !p.isConnected || !users[0].isConnected || location.origin !== origin || new URL(form.action, location.href).origin !== origin) return 'filled';
   // Enter activates the form's default submit button, including its click handlers

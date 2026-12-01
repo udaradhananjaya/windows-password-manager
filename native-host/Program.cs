@@ -80,9 +80,10 @@ internal static class Program
                 if (result != UserConsentVerificationResult.Verified) throw new InvalidOperationException($"Verification not completed: {result}.");
                 // Re-read settings after verification so a changed or deleted entry cannot be used.
                 var current = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? new();
-                if (!current.Any(e => e.Id == entry.Id && e.Kind == "website" && string.Equals(e.Origin, origin, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("The website entry changed during verification.");
+                var currentEntry = current.SingleOrDefault(e => e.Id == entry.Id && e.Kind == "website" && string.Equals(e.Origin, origin, StringComparison.OrdinalIgnoreCase));
+                if (currentEntry == null) throw new InvalidOperationException("The website entry changed during verification.");
                 var login = ReadCredential("HelloAutofill/Entry/" + entry.Id.ToString("N"));
-                response = new Response(login.Username, login.Password, null);
+                response = new Response(login.Username, login.Password, null, currentEntry.AutoSubmit);
             }
             catch (Exception ex) { response = new Response(null, null, ex.Message); }
             finally { app.Shutdown(); }
@@ -103,8 +104,8 @@ internal static class Program
         finally { CredFree(ptr); }
     }
     record Request(string? origin, bool? watch);
-    record Response(string? username, string? password, string? error);
-    record Entry(Guid Id, string Name, string? Kind, string? Origin);
+    record Response(string? username, string? password, string? error, bool? autoSubmit = null);
+    record Entry(Guid Id, string Name, string? Kind, string? Origin, bool AutoSubmit = true);
     record Login(string Username, string Password);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct CREDENTIAL { public uint Flags, Type; public string? TargetName, Comment; public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist, AttributeCount; public IntPtr Attributes; public string? TargetAlias, UserName; }
     [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);

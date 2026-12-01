@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         PlaceOnActiveMonitor();
         int darkMode = 1; Native.DwmSetWindowAttribute(handle, 20, ref darkMode, sizeof(int));
         HwndSource.FromHwnd(handle).AddHook(Hook);
-        var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/res/win_hello.ico")) ?? throw new InvalidOperationException("App icon missing.");
+        var resource = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/res/win_hello%20128x128.ico")) ?? throw new InvalidOperationException("App icon missing.");
         using (resource.Stream) { using var icon = new System.Drawing.Icon(resource.Stream); trayIcon = new System.Windows.Forms.NotifyIcon { Icon = (System.Drawing.Icon)icon.Clone(), Text = "Hello Autofill", Visible = true }; }
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Open", null, (_, _) => RestoreWindow());
@@ -206,10 +206,10 @@ public partial class MainWindow : Window
     private void SelectEntry(object sender, SelectionChangedEventArgs e)
     {
         if (EntriesList.SelectedItem is not Entry entry) return;
-        editing = entry.Id; LoginType.SelectedIndex = entry.IsWebsite ? 1 : 0; WebsiteOrigin.Text = entry.Origin ?? ""; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; Shortcut.Text = entry.Key;
+        editing = entry.Id; LoginType.SelectedIndex = entry.IsWebsite ? 1 : 0; WebsiteOrigin.Text = entry.Origin ?? ""; WebsiteAutoSubmit.IsChecked = entry.AutoSubmit; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; Shortcut.Text = entry.Key;
         Username.Clear(); Password.Clear(); Status.Text = "Enter the username and password to update this entry.";
     }
-    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; LoginType.SelectedIndex = 0; WebsiteOrigin.Clear(); EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); Shortcut.Clear(); Username.Clear(); Password.Clear(); }
+    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; LoginType.SelectedIndex = 0; WebsiteOrigin.Clear(); WebsiteAutoSubmit.IsChecked = true; EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); Shortcut.Clear(); Username.Clear(); Password.Clear(); }
     private void LoginType_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (WindowsFields == null || WebsiteFields == null) return;
@@ -242,7 +242,7 @@ public partial class MainWindow : Window
                 if (developmentOptions.Any(x => x.Enabled && string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("That shortcut is assigned to a development option.");
             }
             if (Username.Text.Any(char.IsControl) || Password.Password.Any(char.IsControl)) throw new InvalidOperationException("Control characters in credentials are not supported.");
-            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key, website ? "website" : "windows", origin);
+            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key, website ? "website" : "windows", origin, !website || WebsiteAutoSubmit.IsChecked == true);
             CredentialStore.Save(entry.Target, new Login(Username.Text, Password.Password));
             int index = entries.FindIndex(x => x.Id == entry.Id); if (index < 0) entries.Add(entry); else entries[index] = entry;
             Persist(); Password.Clear(); Refresh(); RegisterEntries();
@@ -301,7 +301,7 @@ public partial class MainWindow : Window
         finally { busy = false; }
     }
 }
-record Entry(Guid Id, string Name, string Executable, string Title, string Key, string? Kind = null, string? Origin = null)
+record Entry(Guid Id, string Name, string Executable, string Title, string Key, string? Kind = null, string? Origin = null, bool AutoSubmit = true)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Target => "HelloAutofill/Entry/" + Id.ToString("N");
     [System.Text.Json.Serialization.JsonIgnore] public bool IsWebsite => Kind == "website";

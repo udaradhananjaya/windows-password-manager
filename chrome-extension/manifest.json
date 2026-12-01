@@ -1,17 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Hello Autofill",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Fill an explicitly saved website login after Windows Hello.",
   "permissions": [
-    "activeTab",
     "scripting",
     "nativeMessaging",
-    "notifications",
-    "tabs"
+    "notifications"
   ],
   "action": {
-    "default_title": "Fill with Hello Autofill"
+    "default_title": "Fill with Hello Autofill",
+    "default_icon": {
+      "128": "store-icon.png"
+    }
   },
   "background": {
     "service_worker": "background.js"
@@ -19,5 +20,8 @@
   "host_permissions": [
     "http://*/*",
     "https://*/*"
-  ]
+  ],
+  "icons": {
+    "128": "store-icon.png"
+  }
 }
