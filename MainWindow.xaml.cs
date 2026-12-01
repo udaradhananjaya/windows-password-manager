@@ -71,6 +71,7 @@ public partial class MainWindow : Window
         trayIcon.ContextMenuStrip = menu;
         trayIcon.DoubleClick += (_, _) => RestoreWindow();
         RefreshWindows();
+        _ = UpdateChromeHostAsync(false);
         updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync();
         updateTimer.Start();
         _ = CheckForUpdatesAsync();
@@ -127,7 +128,19 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (UpdateChecker.IsCheckFailure(ex)) { }
     }
-    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow(chromeShortcut, SaveChromeShortcut) { Owner = this }; options.ShowDialog(); }
+    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow(chromeShortcut, SaveChromeShortcut, () => UpdateChromeHostAsync(true)) { Owner = this }; options.ShowDialog(); }
+    private async Task<string> UpdateChromeHostAsync(bool showResult)
+    {
+        string result;
+        try { result = await Task.Run(ChromeHostUpdater.UpdateInstalledHost); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or ArgumentException or NotSupportedException or System.Security.SecurityException) { result = "Chrome host update failed: " + ex.Message; }
+        if (result.StartsWith("Chrome host updated", StringComparison.Ordinal) || result.StartsWith("Chrome host update failed", StringComparison.Ordinal))
+        {
+            Status.Text = result;
+            if (!showResult) trayIcon?.ShowBalloonTip(5000, "Hello Autofill", result, System.Windows.Forms.ToolTipIcon.Info);
+        }
+        return result;
+    }
     private void OnClosed(object? sender, EventArgs e) { updateTimer.Stop(); Unregister(); if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Icon?.Dispose(); trayIcon.ContextMenuStrip?.Dispose(); trayIcon.Dispose(); } }
     private void OnStateChanged(object? sender, EventArgs e) { if (WindowState == WindowState.Minimized) HideToTray(); }
     private void RestoreWindow() { startInTray = false; ShowInTaskbar = true; Show(); WindowState = WindowState.Normal; Activate(); ShowAboutOnFirstLaunch(); }

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <Version>0.1.4</Version>
+    <Version>0.1.5</Version>
     <TargetFramework>net8.0-windows10.0.22000.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.22000.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
@@ -11,5 +11,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup><Compile Remove="native-host/**/*.cs" /></ItemGroup>
+  <ItemGroup Condition="'$(ChromeHostBinary)' != ''">
+    <EmbeddedResource Include="$(ChromeHostBinary)" LogicalName="HelloAutofill.NativeHost.exe" />
+  </ItemGroup>
   <ItemGroup><Resource Include="res\win_hello 128x128.ico" /></ItemGroup>
 </Project>

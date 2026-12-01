@@ -11,10 +11,12 @@ public partial class OptionsWindow : Window
     private const string ValueName = "HelloAutofill";
     private bool initialized;
     private readonly Func<string, string?> saveShortcut;
+    private readonly Func<Task<string>> updateChromeHost;
 
-    public OptionsWindow(string chromeShortcut, Func<string, string?> saveShortcut)
+    public OptionsWindow(string chromeShortcut, Func<string, string?> saveShortcut, Func<Task<string>> updateChromeHost)
     {
         this.saveShortcut = saveShortcut;
+        this.updateChromeHost = updateChromeHost;
         InitializeComponent();
         ChromeShortcut.Text = chromeShortcut;
         SourceInitialized += (_, _) => { int dark = 1; Native.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int)); };
@@ -53,6 +55,12 @@ public partial class OptionsWindow : Window
     {
         string? error = saveShortcut(ChromeShortcut.Text.Trim().ToUpperInvariant());
         Status.Text = error ?? "Chrome shortcut saved.";
+    }
+    private async void UpdateChromeHost_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button) button.IsEnabled = false;
+        try { Status.Text = "Checking Chrome host?"; Status.Text = await updateChromeHost(); }
+        finally { if (sender is System.Windows.Controls.Button updateButton) updateButton.IsEnabled = true; }
     }
     private void Done_Click(object sender, RoutedEventArgs e) => Close();
 }
