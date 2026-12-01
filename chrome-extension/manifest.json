@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hello Autofill",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Fill an explicitly saved website login after Windows Hello.",
   "permissions": [
     "scripting",
