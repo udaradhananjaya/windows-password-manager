@@ -1,10 +1,8 @@
-# Hello Autofill privacy policy ? draft
+# Hello Autofill privacy policy
 
 **Publisher:** Udara Dhananjaya
 **Contact:** udaradhananjaya94@gmail.com
 **Effective date:** 01/12/2026
-
-This draft describes the currently reviewed Hello Autofill Chrome extension and Windows companion app. Verify it against the version you publish, replace all placeholders, and publish it at a public URL before linking it in the Chrome Web Store.
 
 ## Information handled
 
