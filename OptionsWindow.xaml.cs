@@ -12,11 +12,13 @@ public partial class OptionsWindow : Window
     private bool initialized;
     private readonly Func<string, string?> saveShortcut;
     private readonly Func<Task<string>> updateChromeHost;
+    private readonly Func<Task<string>> installChromeExtension;
 
-    public OptionsWindow(string chromeShortcut, Func<string, string?> saveShortcut, Func<Task<string>> updateChromeHost)
+    public OptionsWindow(string chromeShortcut, Func<string, string?> saveShortcut, Func<Task<string>> updateChromeHost, Func<Task<string>> installChromeExtension)
     {
         this.saveShortcut = saveShortcut;
         this.updateChromeHost = updateChromeHost;
+        this.installChromeExtension = installChromeExtension;
         InitializeComponent();
         ChromeShortcut.Text = chromeShortcut;
         SourceInitialized += (_, _) => { int dark = 1; Native.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref dark, sizeof(int)); };
@@ -54,7 +56,13 @@ public partial class OptionsWindow : Window
     private void SaveShortcut_Click(object sender, RoutedEventArgs e)
     {
         string? error = saveShortcut(ChromeShortcut.Text.Trim().ToUpperInvariant());
-        Status.Text = error ?? "Chrome shortcut saved.";
+        Status.Text = error ?? "Global shortcut saved.";
+    }
+    private async void InstallChromeExtension_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button) button.IsEnabled = false;
+        try { Status.Text = "Setting up Chrome integration..."; Status.Text = await installChromeExtension(); }
+        finally { if (sender is System.Windows.Controls.Button installButton) installButton.IsEnabled = true; }
     }
     private async void UpdateChromeHost_Click(object sender, RoutedEventArgs e)
     {

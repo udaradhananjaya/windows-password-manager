@@ -23,7 +23,6 @@ public partial class MainWindow : Window
     private readonly string aboutShownPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "about-shown");
     private readonly string developmentPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HelloAutofill", "development-options.json");
     private List<Entry> entries = new();
-    private readonly Dictionary<int, Entry> registered = new();
     private readonly Dictionary<int, DevelopmentOption> developmentHotkeys = new();
     private List<DevelopmentOption> developmentOptions = DevelopmentOption.Defaults();
     private int titleClicks;
@@ -101,7 +100,7 @@ public partial class MainWindow : Window
     {
         if (++titleClicks < 7) return;
         titleClicks = 0;
-        var dialog = new DevelopmentWindow(developmentOptions, entries.Select(x => x.Key).Append(chromeShortcut)) { Owner = this };
+        var dialog = new DevelopmentWindow(developmentOptions, new[] { chromeShortcut }) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         try
         {
@@ -128,7 +127,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (UpdateChecker.IsCheckFailure(ex)) { }
     }
-    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow(chromeShortcut, SaveChromeShortcut, () => UpdateChromeHostAsync(true)) { Owner = this }; options.ShowDialog(); }
+    private void Options_Click(object sender, RoutedEventArgs e) { var options = new OptionsWindow(chromeShortcut, SaveChromeShortcut, () => UpdateChromeHostAsync(true), InstallChromeExtensionAsync) { Owner = this }; options.ShowDialog(); }
     private async Task<string> UpdateChromeHostAsync(bool showResult)
     {
         string result;
@@ -141,6 +140,31 @@ public partial class MainWindow : Window
         }
         return result;
     }
+    private const string ChromeStoreExtensionId = "blhbbmdniohjgbnnjkdhdhkldofajjpb";
+    private async Task<string> InstallChromeExtensionAsync()
+    {
+        try { await Task.Run(() => ChromeHostUpdater.InstallStoreHost(ChromeStoreExtensionId)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException or ArgumentException or NotSupportedException or System.Security.SecurityException) { return "Could not set up the Chrome host: " + ex.Message; }
+        try
+        {
+            var candidates = new List<string?>();
+            using (var appPath = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe")) candidates.Add(appPath?.GetValue(null) as string);
+            using (var appPath = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe")) candidates.Add(appPath?.GetValue(null) as string);
+            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"));
+            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"));
+            candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe"));
+            string? chrome = candidates.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
+            if (chrome == null) throw new InvalidOperationException("Chrome was not found.");
+            var start = new ProcessStartInfo(chrome) { UseShellExecute = false };
+            start.ArgumentList.Add("https://chromewebstore.google.com/detail/" + ChromeStoreExtensionId);
+            Process.Start(start);
+            return "Chrome host configured. In Chrome, choose Add to Chrome and approve the requested permissions. Restart Chrome if the shortcut does not connect.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception or System.Security.SecurityException or UnauthorizedAccessException)
+        {
+            return "Chrome host configured, but Chrome could not be opened: " + ex.Message + " Open https://chromewebstore.google.com/detail/" + ChromeStoreExtensionId;
+        }
+    }
     private void OnClosed(object? sender, EventArgs e) { updateTimer.Stop(); Unregister(); if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Icon?.Dispose(); trayIcon.ContextMenuStrip?.Dispose(); trayIcon.Dispose(); } }
     private void OnStateChanged(object? sender, EventArgs e) { if (WindowState == WindowState.Minimized) HideToTray(); }
     private void RestoreWindow() { startInTray = false; ShowInTaskbar = true; Show(); WindowState = WindowState.Normal; Activate(); ShowAboutOnFirstLaunch(); }
@@ -150,13 +174,11 @@ public partial class MainWindow : Window
     {
         if (WindowPicker.SelectedItem is WindowChoice choice) { Executable.Text = choice.Executable; WindowTitle.Text = choice.Title; }
     }
-    private void Unregister() { if (chromeRegistered) { Native.UnregisterHotKey(handle, ChromeHotkeyId); chromeRegistered = false; } foreach (int id in registered.Keys) Native.UnregisterHotKey(handle, id); foreach (int id in developmentHotkeys.Keys) Native.UnregisterHotKey(handle, id); registered.Clear(); developmentHotkeys.Clear(); }
+    private void Unregister() { if (chromeRegistered) { Native.UnregisterHotKey(handle, ChromeHotkeyId); chromeRegistered = false; } foreach (int id in developmentHotkeys.Keys) Native.UnregisterHotKey(handle, id); developmentHotkeys.Clear(); }
     private static bool IsShortcutKey(char key) => key is >= 'A' and <= 'Z' or >= '0' and <= '9';
     private void RegisterEntries()
     {
-        Unregister(); var failed = new List<string>(); int id = 1;
-        foreach (var entry in entries.Where(x => !x.IsWebsite)) { if (entry.Key.Length != 1 || !IsShortcutKey(entry.Key[0]) || !Native.RegisterHotKey(handle, id, 0x0001 | 0x0002 | 0x0004 | 0x4000, entry.Key[0])) failed.Add(entry.Name); else registered[id] = entry; id++; }
-        id = 10000;
+        Unregister(); var failed = new List<string>(); int id = 10000;
         foreach (var option in developmentOptions.Where(x => x.Enabled))
         {
             if (option.Key.Length != 1 || !IsShortcutKey(option.Key[0]) || !Native.RegisterHotKey(handle, id, 0x0001 | 0x0002 | 0x0004 | 0x4000, option.Key[0])) failed.Add(option.Name);
@@ -165,16 +187,16 @@ public partial class MainWindow : Window
         }
         if (chromeShortcut.Length > 0)
         {
-            if (chromeShortcut.Length != 1 || !IsShortcutKey(chromeShortcut[0]) || !Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, chromeShortcut[0])) failed.Add("Chrome autofill");
+            if (chromeShortcut.Length != 1 || !IsShortcutKey(chromeShortcut[0]) || !Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, chromeShortcut[0])) failed.Add("Global autofill");
             else chromeRegistered = true;
         }
         Status.Text = failed.Count == 0 ? "Ready. Select New to add a login." : "Shortcut unavailable: " + string.Join(", ", failed);
     }
     private string? SaveChromeShortcut(string key)
     {
-        if (key.Length > 1 || (key.Length == 1 && !IsShortcutKey(key[0]))) return "Use one letter A?Z or digit 0?9, or leave blank.";
+        if (key.Length > 1 || (key.Length == 1 && !IsShortcutKey(key[0]))) return "Use one letter A-Z or digit 0-9, or leave blank.";
         if (key == chromeShortcut && (key.Length == 0 || chromeRegistered)) return null;
-        if (key.Length != 0 && (entries.Any(x => !x.IsWebsite && x.Key == key) || developmentOptions.Any(x => x.Enabled && x.Key == key))) return "That shortcut is already assigned in Hello Autofill.";
+        if (key.Length != 0 && developmentOptions.Any(x => x.Enabled && string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))) return "That shortcut is already assigned in Hello Autofill.";
         string previous = chromeShortcut;
         if (chromeRegistered) { Native.UnregisterHotKey(handle, ChromeHotkeyId); chromeRegistered = false; }
         if (key.Length != 0 && !Native.RegisterHotKey(handle, ChromeHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, key[0]))
@@ -219,10 +241,10 @@ public partial class MainWindow : Window
     private void SelectEntry(object sender, SelectionChangedEventArgs e)
     {
         if (EntriesList.SelectedItem is not Entry entry) return;
-        editing = entry.Id; LoginType.SelectedIndex = entry.IsWebsite ? 1 : 0; WebsiteOrigin.Text = entry.Origin ?? ""; WebsiteAutoSubmit.IsChecked = entry.AutoSubmit; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; Shortcut.Text = entry.Key;
-        Username.Clear(); Password.Clear(); Status.Text = "Enter the username and password to update this entry.";
+        editing = entry.Id; LoginType.SelectedIndex = entry.IsWebsite ? 1 : 0; WebsiteOrigin.Text = entry.Origin ?? ""; WebsiteAutoSubmit.IsChecked = entry.AutoSubmit; UseUsername.IsChecked = entry.FillUsername; UsePassword.IsChecked = entry.FillPassword; EntryName.Text = entry.Name; Executable.Text = entry.Executable; WindowTitle.Text = entry.Title; ResetWindowFocus.IsChecked = entry.ResetWindowFocus;
+        Username.Clear(); Password.Clear(); Status.Text = "Enter the enabled credentials to update this entry.";
     }
-    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; LoginType.SelectedIndex = 0; WebsiteOrigin.Clear(); WebsiteAutoSubmit.IsChecked = true; EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); Shortcut.Clear(); Username.Clear(); Password.Clear(); }
+    private void New_Click(object sender, RoutedEventArgs e) { EntriesList.SelectedItem = null; editing = null; LoginType.SelectedIndex = 0; WebsiteOrigin.Clear(); WebsiteAutoSubmit.IsChecked = true; UseUsername.IsChecked = true; UsePassword.IsChecked = true; EntryName.Clear(); Executable.Clear(); WindowTitle.Clear(); ResetWindowFocus.IsChecked = false; Username.Clear(); Password.Clear(); }
     private void LoginType_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (WindowsFields == null || WebsiteFields == null) return;
@@ -234,9 +256,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            string name = EntryName.Text.Trim(), exe = Executable.Text.Trim(), title = WindowTitle.Text.Trim(), key = Shortcut.Text.Trim().ToUpperInvariant();
+            string name = EntryName.Text.Trim(), exe = Executable.Text.Trim(), title = WindowTitle.Text.Trim(), key = "";
             bool website = LoginType.SelectedIndex == 1;
-            if (name.Length == 0 || Username.Text.Length == 0 || Password.Password.Length == 0) throw new InvalidOperationException("Enter a name, username, and password.");
+            bool fillUsername = UseUsername.IsChecked == true, fillPassword = UsePassword.IsChecked == true;
+            if (!fillUsername && !fillPassword) throw new InvalidOperationException("Choose at least one field to fill.");
+            if (name.Length == 0 || (fillUsername && Username.Text.Length == 0) || (fillPassword && Password.Password.Length == 0)) throw new InvalidOperationException("Enter a name and the enabled credentials.");
             string? origin = null;
             if (website)
             {
@@ -247,16 +271,14 @@ public partial class MainWindow : Window
             }
             else
             {
-                if (exe.Length == 0 || title.Length == 0 || key.Length != 1 || !IsShortcutKey(key[0])) throw new InvalidOperationException("Complete the window fields and choose a shortcut letter or digit.");
+                if (exe.Length == 0 || title.Length == 0) throw new InvalidOperationException("Complete the window fields.");
                 if (new[] { "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe" }.Contains(exe, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException("Choose Website for browser logins.");
                 if (exe.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Enter only an executable name ending in .exe.");
-                if (key == chromeShortcut) throw new InvalidOperationException("That shortcut is assigned to Chrome autofill.");
-                if (entries.Any(x => x.Id != editing && !x.IsWebsite && x.Key == key)) throw new InvalidOperationException("That shortcut is already assigned.");
-                if (developmentOptions.Any(x => x.Enabled && string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("That shortcut is assigned to a development option.");
+                if (entries.Any(x => x.Id != editing && !x.IsWebsite && string.Equals(x.Executable, exe, StringComparison.OrdinalIgnoreCase) && string.Equals(x.Title, title, StringComparison.Ordinal))) throw new InvalidOperationException("A login already exists for this executable and window title.");
             }
             if (Username.Text.Any(char.IsControl) || Password.Password.Any(char.IsControl)) throw new InvalidOperationException("Control characters in credentials are not supported.");
-            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key, website ? "website" : "windows", origin, !website || WebsiteAutoSubmit.IsChecked == true);
-            CredentialStore.Save(entry.Target, new Login(Username.Text, Password.Password));
+            var entry = new Entry(editing ?? Guid.NewGuid(), name, exe, title, key, website ? "website" : "windows", origin, !website || WebsiteAutoSubmit.IsChecked == true, fillUsername, fillPassword, !website && ResetWindowFocus.IsChecked == true);
+            CredentialStore.Save(entry.Target, new Login(fillUsername ? Username.Text : "", fillPassword ? Password.Password : ""));
             int index = entries.FindIndex(x => x.Id == entry.Id); if (index < 0) entries.Add(entry); else entries[index] = entry;
             Persist(); Password.Clear(); Refresh(); RegisterEntries();
         }
@@ -271,7 +293,7 @@ public partial class MainWindow : Window
     }
     private IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == 0x0312 && chromeRegistered && wParam.ToInt32() == ChromeHotkeyId) { handled = true; _ = ActivateChromeAsync(); return IntPtr.Zero; }
+        if (msg == 0x0312 && chromeRegistered && wParam.ToInt32() == ChromeHotkeyId) { handled = true; if (!busy) _ = ActivateGlobalAsync(); return IntPtr.Zero; }
         if (msg == 0x0312 && developmentHotkeys.TryGetValue(wParam.ToInt32(), out var option))
         {
             handled = true;
@@ -279,46 +301,104 @@ public partial class MainWindow : Window
             trayIcon?.ShowBalloonTip(3000, "Development option", option.Name + " activated (placeholder).", System.Windows.Forms.ToolTipIcon.Info);
             return IntPtr.Zero;
         }
-        if (msg == 0x0312 && !busy && registered.TryGetValue(wParam.ToInt32(), out var entry)) { handled = true; _ = InsertAsync(entry); }
         return IntPtr.Zero;
     }
-    private async Task InsertAsync(Entry entry)
+    private async Task ActivateGlobalAsync()
+    {
+        if (Native.IsChromeForeground()) { await ActivateChromeAsync(); return; }
+        IntPtr target = Native.GetForegroundWindow();
+        var matches = entries.Where(x => !x.IsWebsite && Native.Matches(target, x)).ToList();
+        if (target == IntPtr.Zero || target == handle || matches.Count != 1)
+        {
+            string message = matches.Count > 1
+                ? "Multiple logins match this window. Edit or delete duplicates before filling."
+                : "No saved login matches the focused window.";
+            Status.Text = message;
+            trayIcon?.ShowBalloonTip(4000, "Hello Autofill", message, System.Windows.Forms.ToolTipIcon.Warning);
+            return;
+        }
+        await InsertAsync(matches[0], target);
+    }
+    private async Task InsertAsync(Entry entry, IntPtr target)
     {
         busy = true;
         try
         {
-            IntPtr target = Native.GetForegroundWindow();
-            if (target == IntPtr.Zero || target == handle || !Native.Matches(target, entry)) throw new InvalidOperationException("The active application or window title does not match this entry.");
+            if (target == IntPtr.Zero || target == handle || Native.GetForegroundWindow() != target || !Native.Matches(target, entry)) throw new InvalidOperationException("The active application or window title does not match this entry.");
+            uint targetProcess = Native.WindowProcessId(target);
+            if (targetProcess == 0) throw new InvalidOperationException("Could not identify the target application.");
             IntPtr initial = Native.FocusedControl(target);
             if (initial == IntPtr.Zero) throw new InvalidOperationException("Could not identify the focused field.");
             var available = await UserConsentVerifier.CheckAvailabilityAsync();
             if (available != UserConsentVerifierAvailability.Available) throw new InvalidOperationException($"Windows Hello unavailable: {available}.");
             var result = await UserConsentVerifierInterop.RequestVerificationForWindowAsync(target, "Verify to fill " + entry.Name);
             if (result != UserConsentVerificationResult.Verified) throw new InvalidOperationException($"Verification not completed: {result}.");
-            if (Native.GetForegroundWindow() != target || Native.FocusedControl(target) != initial || !Native.Matches(target, entry)) throw new InvalidOperationException("Target or focus changed during verification.");
+            if (!Native.IsWindow(target) || Native.WindowProcessId(target) != targetProcess || !Native.Matches(target, entry)) throw new InvalidOperationException("The target window changed during verification.");
+            if (Native.GetForegroundWindow() != target)
+            {
+                Native.SetForegroundWindow(target);
+                await Task.Delay(150);
+            }
+            if (Native.GetForegroundWindow() != target || Native.WindowProcessId(target) != targetProcess || !Native.Matches(target, entry) || !Native.IsWindow(initial))
+                throw new InvalidOperationException("Could not restore the original window. Focus the login field and try again.");
+
+            if (entry.ResetWindowFocus)
+            {
+                // Some applications regain their internal text-field focus only after a full
+                // deactivation and reactivation, even when their native focus handle is unchanged.
+                Native.SendAltTab();
+                await Task.Delay(250);
+                IntPtr switchedWindow = Native.GetForegroundWindow();
+                if (switchedWindow == IntPtr.Zero || switchedWindow == target || !Native.IsWindow(target) || Native.WindowProcessId(target) != targetProcess || !Native.Matches(target, entry))
+                    throw new InvalidOperationException("Could not switch away from the login window. Focus the login field and try again.");
+                if (Native.GetForegroundWindow() != switchedWindow) throw new InvalidOperationException("Focus changed; autofill stopped.");
+                Native.SendAltTab();
+                await Task.Delay(300);
+                // The task switcher may activate a different window; explicitly return
+                // to the validated target before attempting to restore the saved focus.
+                if (Native.GetForegroundWindow() != target && Native.GetForegroundWindow() == switchedWindow && Native.IsWindow(target) && Native.WindowProcessId(target) == targetProcess && Native.Matches(target, entry))
+                {
+                    Native.SetForegroundWindow(target);
+                    await Task.Delay(200);
+                }
+            }
+            if (Native.GetForegroundWindow() != target || Native.WindowProcessId(target) != targetProcess || !Native.Matches(target, entry) || !Native.IsWindow(initial))
+                throw new InvalidOperationException("Could not restore the original window. Focus the login field and try again.");
+            if (Native.FocusedControl(target) != initial && entry.ResetWindowFocus)
+            {
+                Native.RestoreFocusedControl(target, initial);
+                await Task.Delay(150);
+            }
+            if (Native.GetForegroundWindow() != target || Native.WindowProcessId(target) != targetProcess || !Native.Matches(target, entry) || Native.FocusedControl(target) != initial || !Native.IsWindow(initial))
+                throw new InvalidOperationException("Could not restore the original login field. Click it and try again.");
             var login = CredentialStore.Read(entry.Target) ?? throw new InvalidOperationException("Saved credential not found.");
-            Native.TypeUnicode(login.Username, target, initial);
-            if (!Native.Matches(target, entry)) throw new InvalidOperationException("Target changed; typing stopped.");
-            Native.SendTab();
+            if (!entry.FillUsername && !entry.FillPassword) throw new InvalidOperationException("No fields are enabled for this login.");
+            IntPtr current = initial;
+            if (entry.FillUsername) Native.TypeUnicode(login.Username, target, current);
+            if (entry.FillUsername && entry.FillPassword)
+            {
+                if (!Native.Matches(target, entry)) throw new InvalidOperationException("Target changed; typing stopped.");
+                Native.SendTab();
+                await Task.Delay(200);
+                if (Native.GetForegroundWindow() != target || !Native.Matches(target, entry)) throw new InvalidOperationException("Target changed after Tab; password not typed.");
+                current = Native.FocusedControl(target);
+                if (current == IntPtr.Zero) throw new InvalidOperationException("Could not identify the field after Tab; password not typed.");
+            }
+            if (entry.FillPassword) Native.TypeUnicode(login.Password, target, current);
             await Task.Delay(200);
-            if (Native.GetForegroundWindow() != target || !Native.Matches(target, entry)) throw new InvalidOperationException("Target changed after Tab; password not typed.");
-            var next = Native.FocusedControl(target);
-            if (next == IntPtr.Zero) throw new InvalidOperationException("Could not identify the field after Tab; password not typed.");
-            Native.TypeUnicode(login.Password, target, next);
-            await Task.Delay(200);
-            if (Native.GetForegroundWindow() != target || Native.FocusedControl(target) != next || !Native.Matches(target, entry)) throw new InvalidOperationException("Target or focus changed after password; Enter not sent.");
+            if (Native.GetForegroundWindow() != target || Native.FocusedControl(target) != current || !Native.Matches(target, entry)) throw new InvalidOperationException("Target or focus changed; Enter not sent.");
             Native.SendEnter();
             Status.Text = "Filled " + entry.Name + ".";
         }
-        catch (Exception ex) { Status.Text = "Insertion stopped: " + ex.Message; }
+        catch (Exception ex) { Status.Text = "Insertion stopped: " + ex.Message; trayIcon?.ShowBalloonTip(4000, "Hello Autofill", Status.Text, System.Windows.Forms.ToolTipIcon.Warning); }
         finally { busy = false; }
     }
 }
-record Entry(Guid Id, string Name, string Executable, string Title, string Key, string? Kind = null, string? Origin = null, bool AutoSubmit = true)
+record Entry(Guid Id, string Name, string Executable, string Title, string Key, string? Kind = null, string? Origin = null, bool AutoSubmit = true, bool FillUsername = true, bool FillPassword = true, bool ResetWindowFocus = false)
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Target => "HelloAutofill/Entry/" + Id.ToString("N");
     [System.Text.Json.Serialization.JsonIgnore] public bool IsWebsite => Kind == "website";
-    [System.Text.Json.Serialization.JsonIgnore] public string Display => IsWebsite ? $"{Name} ? Website" : $"{Name} ? Ctrl+Alt+Shift+{Key}";
+    [System.Text.Json.Serialization.JsonIgnore] public string Display => IsWebsite ? $"{Name} ? Website" : $"{Name} ? Windows app";
 }
 record WindowChoice(string Executable, string Title)
 {
@@ -358,6 +438,13 @@ static class Native
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr window);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    public static uint WindowProcessId(IntPtr window) { GetWindowThreadProcessId(window, out uint processId); return processId; }
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
@@ -393,6 +480,20 @@ static class Native
         try { GetWindowThreadProcessId(window, out uint pid); using var process = Process.GetProcessById((int)pid); string exe = Path.GetFileName(process.MainModule!.FileName); var title = new StringBuilder(1024); GetWindowText(window, title, title.Capacity); return string.Equals(exe, entry.Executable, StringComparison.OrdinalIgnoreCase) && string.Equals(title.ToString(), entry.Title, StringComparison.Ordinal); }
         catch { return false; }
     }
+    public static void SendAltTab()
+    {
+        var inputs = new INPUT[4];
+        for (int i = 0; i < inputs.Length; i++) inputs[i].type = 1;
+        inputs[0].data.keyboard.vk = inputs[3].data.keyboard.vk = 0x12;
+        inputs[1].data.keyboard.vk = inputs[2].data.keyboard.vk = 0x09;
+        inputs[2].data.keyboard.flags = inputs[3].data.keyboard.flags = 2;
+        if (SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>()) != inputs.Length)
+        {
+            int error = Marshal.GetLastWin32Error();
+            SendInput(2, new[] { inputs[2], inputs[3] }, Marshal.SizeOf<INPUT>());
+            throw new Win32Exception(error, "Windows rejected window-switch input.");
+        }
+    }
     public static void SendTab()
     {
         var inputs = new INPUT[2]; inputs[0].type = inputs[1].type = 1; inputs[0].data.keyboard.vk = inputs[1].data.keyboard.vk = 9; inputs[1].data.keyboard.flags = 2;
@@ -402,6 +503,17 @@ static class Native
     {
         var inputs = new INPUT[2]; inputs[0].type = inputs[1].type = 1; inputs[0].data.keyboard.vk = inputs[1].data.keyboard.vk = 0x0D; inputs[1].data.keyboard.flags = 2;
         if (SendInput(2, inputs, Marshal.SizeOf<INPUT>()) != 2) throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows rejected Enter input.");
+    }
+    public static void RestoreFocusedControl(IntPtr target, IntPtr originalFocus)
+    {
+        if (GetForegroundWindow() != target || !IsWindow(target) || !IsWindow(originalFocus) || (originalFocus != target && !IsChild(target, originalFocus))) return;
+        uint targetThread = GetWindowThreadProcessId(originalFocus, out _);
+        uint currentThread = GetCurrentThreadId();
+        if (targetThread == 0) return;
+        bool attached = targetThread != currentThread && AttachThreadInput(currentThread, targetThread, true);
+        if (targetThread != currentThread && !attached) return;
+        try { if (GetForegroundWindow() == target && IsWindow(originalFocus) && (originalFocus == target || IsChild(target, originalFocus))) SetFocus(originalFocus); }
+        finally { if (attached) AttachThreadInput(currentThread, targetThread, false); }
     }
     public static IntPtr FocusedControl(IntPtr window) { uint thread = GetWindowThreadProcessId(window, out _); var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() }; return thread != 0 && GetGUIThreadInfo(thread, ref info) ? info.hwndFocus : IntPtr.Zero; }
     public static void TypeUnicode(string value, IntPtr target, IntPtr focus)

@@ -67,6 +67,8 @@ internal static class Program
         var matches = entries.Where(e => e.Kind == "website" && string.Equals(e.Origin, origin, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count != 1) throw new InvalidOperationException("No unique website login matches this origin.");
         var entry = matches[0];
+        if (!entry.FillUsername && !entry.FillPassword) throw new InvalidOperationException("No fields are enabled for this login.");
+        if (request.fieldSelectionVersion != 1 && (!entry.FillUsername || !entry.FillPassword || !entry.AutoSubmit)) throw new InvalidOperationException("Update the Chrome extension to use this login?s field and submission settings.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new Window { Width = 1, Height = 1, WindowStyle = WindowStyle.None, ShowInTaskbar = false, Opacity = 0, WindowStartupLocation = WindowStartupLocation.CenterScreen };
         Response? response = null;
@@ -82,8 +84,10 @@ internal static class Program
                 var current = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? new();
                 var currentEntry = current.SingleOrDefault(e => e.Id == entry.Id && e.Kind == "website" && string.Equals(e.Origin, origin, StringComparison.OrdinalIgnoreCase));
                 if (currentEntry == null) throw new InvalidOperationException("The website entry changed during verification.");
+                if (!currentEntry.FillUsername && !currentEntry.FillPassword) throw new InvalidOperationException("No fields are enabled for this login.");
+                if (request.fieldSelectionVersion != 1 && (!currentEntry.FillUsername || !currentEntry.FillPassword || !currentEntry.AutoSubmit)) throw new InvalidOperationException("Update the Chrome extension to use this login?s field and submission settings.");
                 var login = ReadCredential("HelloAutofill/Entry/" + entry.Id.ToString("N"));
-                response = new Response(login.Username, login.Password, null, currentEntry.AutoSubmit);
+                response = new Response(login.Username, login.Password, null, currentEntry.AutoSubmit, currentEntry.FillUsername, currentEntry.FillPassword);
             }
             catch (Exception ex) { response = new Response(null, null, ex.Message); }
             finally { app.Shutdown(); }
@@ -103,9 +107,9 @@ internal static class Program
         }
         finally { CredFree(ptr); }
     }
-    record Request(string? origin, bool? watch);
-    record Response(string? username, string? password, string? error, bool? autoSubmit = null);
-    record Entry(Guid Id, string Name, string? Kind, string? Origin, bool AutoSubmit = true);
+    record Request(string? origin, bool? watch, int? fieldSelectionVersion);
+    record Response(string? username, string? password, string? error, bool? autoSubmit = null, bool? fillUsername = null, bool? fillPassword = null);
+    record Entry(Guid Id, string Name, string? Kind, string? Origin, bool AutoSubmit = true, bool FillUsername = true, bool FillPassword = true);
     record Login(string Username, string Password);
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct CREDENTIAL { public uint Flags, Type; public string? TargetName, Comment; public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist, AttributeCount; public IntPtr Attributes; public string? TargetAlias, UserName; }
     [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
